@@ -4,6 +4,7 @@
 %{
 #include <memory>
 
+#include "odb/db.h"
 #include "rsz/Resizer.hh"
 
 using namespace rsz;
@@ -55,7 +56,64 @@ using namespace rsz;
 %include "rsz/Resizer.hh"
 
 %extend rsz::Resizer {
-  void removeBuffers() { $self->removeBuffers({}); }
+  void removeBuffersAll() { $self->removeBuffers({}); }
+
+  void setOptConfig(bool has_limit_sizing_area,
+                    double limit_sizing_area,
+                    bool has_limit_sizing_leakage,
+                    double limit_sizing_leakage,
+                    bool has_keep_sizing_site,
+                    bool keep_sizing_site,
+                    bool has_keep_sizing_vt,
+                    bool keep_sizing_vt,
+                    bool has_early_sizing_cap_ratio,
+                    double early_sizing_cap_ratio,
+                    bool has_early_buffer_sizing_cap_ratio,
+                    double early_buffer_sizing_cap_ratio,
+                    bool has_disable_buffer_pruning,
+                    bool disable_buffer_pruning)
+  {
+    auto* block = $self->getDbBlock();
+    auto set_double_prop = [block](const char* name, double value) {
+      auto* prop = odb::dbDoubleProperty::find(block, name);
+      if (prop == nullptr) {
+        odb::dbDoubleProperty::create(block, name, value);
+      } else {
+        prop->setValue(value);
+      }
+    };
+    auto set_bool_prop = [block](const char* name, bool value) {
+      auto* prop = odb::dbBoolProperty::find(block, name);
+      if (prop == nullptr) {
+        odb::dbBoolProperty::create(block, name, value);
+      } else {
+        prop->setValue(value);
+      }
+    };
+
+    if (has_limit_sizing_area) {
+      set_double_prop("limit_sizing_area", limit_sizing_area);
+    }
+    if (has_limit_sizing_leakage) {
+      set_double_prop("limit_sizing_leakage", limit_sizing_leakage);
+    }
+    if (has_keep_sizing_site) {
+      set_bool_prop("keep_sizing_site", keep_sizing_site);
+    }
+    if (has_keep_sizing_vt) {
+      set_bool_prop("keep_sizing_vt", keep_sizing_vt);
+    }
+    if (has_early_sizing_cap_ratio) {
+      set_double_prop("early_sizing_cap_ratio", early_sizing_cap_ratio);
+    }
+    if (has_early_buffer_sizing_cap_ratio) {
+      set_double_prop("early_buffer_sizing_cap_ratio",
+                      early_buffer_sizing_cap_ratio);
+    }
+    if (has_disable_buffer_pruning) {
+      set_bool_prop("disable_buffer_pruning", disable_buffer_pruning);
+    }
+  }
 
   int findFloatingNetsCount()
   {

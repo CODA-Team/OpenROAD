@@ -52,7 +52,24 @@ ScriptWidget::ScriptWidget(QWidget* parent)
   pause_timer_->setSingleShot(true);
 
   QHBoxLayout* inner_layout = new QHBoxLayout;
+  QPushButton* tcl_button = new QPushButton("Tcl", this);
+  QPushButton* python_button = new QPushButton("Python", this);
+  tcl_button->setCheckable(true);
+  python_button->setCheckable(true);
+  tcl_button->setChecked(true);
+  connect(tcl_button, &QPushButton::clicked, this, [this, tcl_button, python_button]() {
+    input_->setInputMode(TclCmdInputWidget::InputMode::Tcl);
+    tcl_button->setChecked(true);
+    python_button->setChecked(false);
+  });
+  connect(python_button, &QPushButton::clicked, this, [this, tcl_button, python_button]() {
+    input_->setInputMode(TclCmdInputWidget::InputMode::Python);
+    tcl_button->setChecked(false);
+    python_button->setChecked(true);
+  });
   inner_layout->addWidget(pauser_);
+  inner_layout->addWidget(tcl_button);
+  inner_layout->addWidget(python_button);
   inner_layout->addWidget(input_);
 
   QVBoxLayout* layout = new QVBoxLayout;

@@ -41,13 +41,21 @@ class dbSwapMasterSanityChecker
   template <typename... Args>
   void warn(const std::string& fmt_str, const Args&... args)
   {
+#if FMT_VERSION >= 80000
     warnMsg(fmt::format(fmt::runtime(fmt_str), args...));
+#else
+    warnMsg(fmt::format(fmt_str, args...));
+#endif
   }
   // Log an error-level issue (fatal — triggers logger_->error() at end of run)
   template <typename... Args>
   void error(const std::string& fmt_str, const Args&... args)
   {
+#if FMT_VERSION >= 80000
     errorMsg(fmt::format(fmt::runtime(fmt_str), args...));
+#else
+    errorMsg(fmt::format(fmt_str, args...));
+#endif
   }
 
   void warnMsg(const std::string& msg);

@@ -105,12 +105,378 @@ static void showUsage(const char* prog, const char* init_filename);
 static void showSplash();
 
 #ifdef ENABLE_PYTHON3
+static Tcl_Interp* python_tcl_interp = nullptr;
+
+#if PY_VERSION_HEX >= 0x03080000
+static void initPython(int argc, char* argv[], const bool exit_after_cmd_file);
+#else
+static void initPython();
+#endif
+
+static PyObject* tclEvalFromPython(PyObject* /* self */, PyObject* args)
+{
+  const char* cmd = nullptr;
+  if (!PyArg_ParseTuple(args, "s", &cmd)) {
+    return nullptr;
+  }
+  if (python_tcl_interp == nullptr) {
+    PyErr_SetString(PyExc_RuntimeError, "OpenROAD Tcl interpreter is not set");
+    return nullptr;
+  }
+  const int result = Tcl_Eval(python_tcl_interp, cmd);
+  const char* tcl_result = Tcl_GetStringResult(python_tcl_interp);
+  if (result != TCL_OK) {
+    PyErr_SetString(PyExc_RuntimeError, tcl_result);
+    return nullptr;
+  }
+  return PyUnicode_FromString(tcl_result);
+}
+
+class ScopedPythonGil
+{
+ public:
+  ScopedPythonGil() : state_(PyGILState_Ensure()) {}
+  ~ScopedPythonGil() { PyGILState_Release(state_); }
+
+ private:
+  PyGILState_STATE state_;
+};
+
+static std::string pythonErrorString()
+{
+  PyObject* type = nullptr;
+  PyObject* value = nullptr;
+  PyObject* traceback = nullptr;
+  PyErr_Fetch(&type, &value, &traceback);
+  PyErr_NormalizeException(&type, &value, &traceback);
+  PyObject* value_str = value ? PyObject_Str(value) : nullptr;
+  const char* value_chars = value_str ? PyUnicode_AsUTF8(value_str) : nullptr;
+  std::string message = value_chars ? value_chars : "Python error";
+  Py_XDECREF(value_str);
+  Py_XDECREF(type);
+  Py_XDECREF(value);
+  Py_XDECREF(traceback);
+  return message;
+}
+
+static int ensurePythonForTcl(Tcl_Interp* interp)
+{
+  python_tcl_interp = interp;
+  if (!Py_IsInitialized()) {
+#if PY_VERSION_HEX >= 0x03080000
+    initPython(cmd_argc, cmd_argv, false);
+#else
+    initPython();
+#endif
+  }
+  ScopedPythonGil gil;
+  PyObject* main_module = PyImport_AddModule("__main__");
+  if (main_module == nullptr) {
+    Tcl_SetResult(interp,
+                  const_cast<char*>("Unable to import Python __main__ module"),
+                  TCL_STATIC);
+    return TCL_ERROR;
+  }
+  PyObject* globals = PyModule_GetDict(main_module);
+  if (globals == nullptr) {
+    const std::string error = pythonErrorString();
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+  static PyMethodDef tcl_method = {
+      "tcl",
+      tclEvalFromPython,
+      METH_VARARGS,
+      "Evaluate a Tcl command in the current OpenROAD interpreter.",
+  };
+  if (!PyDict_GetItemString(globals, "tcl")) {
+    PyObject* tcl_func = PyCFunction_NewEx(&tcl_method, nullptr, nullptr);
+    if (tcl_func == nullptr) {
+      const std::string error = pythonErrorString();
+      Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+      return TCL_ERROR;
+    }
+    if (PyDict_SetItemString(globals, "tcl", tcl_func) != 0) {
+      Py_DECREF(tcl_func);
+      const std::string error = pythonErrorString();
+      Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+      return TCL_ERROR;
+    }
+    Py_DECREF(tcl_func);
+  }
+  PyObject* result = PyRun_String(
+      "import openroad as ord\n"
+      "try:\n"
+      "    design = ord.current_design_handle()\n"
+      "    tech = design.getTech()\n"
+      "except Exception:\n"
+      "    design = None\n"
+      "    tech = None\n",
+      Py_file_input,
+      globals,
+      globals);
+  if (result == nullptr) {
+    const std::string error = pythonErrorString();
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+  Py_DECREF(result);
+  return TCL_OK;
+}
+
+static int pythonTclCmd(ClientData /* clientData */,
+                        Tcl_Interp* interp,
+                        int argc,
+                        const char* argv[])
+{
+  if (argc != 2) {
+    Tcl_SetResult(interp,
+                  const_cast<char*>("usage: python {python_code}"),
+                  TCL_STATIC);
+    return TCL_ERROR;
+  }
+  if (ensurePythonForTcl(interp) != TCL_OK) {
+    return TCL_ERROR;
+  }
+  ScopedPythonGil gil;
+  PyObject* main_module = PyImport_AddModule("__main__");
+  if (main_module == nullptr) {
+    Tcl_SetResult(interp,
+                  const_cast<char*>("Unable to import Python __main__ module"),
+                  TCL_STATIC);
+    return TCL_ERROR;
+  }
+  PyObject* globals = PyModule_GetDict(main_module);
+  if (globals == nullptr) {
+    const std::string error = pythonErrorString();
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+
+  PyObject* sys_module = PyImport_ImportModule("sys");
+  PyObject* io_module = PyImport_ImportModule("io");
+  PyObject* string_io_class
+      = io_module ? PyObject_GetAttrString(io_module, "StringIO") : nullptr;
+  PyObject* capture
+      = string_io_class ? PyObject_CallObject(string_io_class, nullptr)
+                        : nullptr;
+  PyObject* old_stdout
+      = sys_module ? PyObject_GetAttrString(sys_module, "stdout") : nullptr;
+  PyObject* old_stderr
+      = sys_module ? PyObject_GetAttrString(sys_module, "stderr") : nullptr;
+  if (sys_module == nullptr || io_module == nullptr || string_io_class == nullptr
+      || capture == nullptr || old_stdout == nullptr || old_stderr == nullptr
+      || PyObject_SetAttrString(sys_module, "stdout", capture) != 0
+      || PyObject_SetAttrString(sys_module, "stderr", capture) != 0) {
+    const std::string error = pythonErrorString();
+    Py_XDECREF(old_stderr);
+    Py_XDECREF(old_stdout);
+    Py_XDECREF(capture);
+    Py_XDECREF(string_io_class);
+    Py_XDECREF(io_module);
+    Py_XDECREF(sys_module);
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+
+  PyObject* result = PyRun_String(argv[1], Py_eval_input, globals, globals);
+  const bool expression_mode = result != nullptr;
+  if (result == nullptr && PyErr_ExceptionMatches(PyExc_SyntaxError)) {
+    PyErr_Clear();
+    result = PyRun_String(argv[1], Py_file_input, globals, globals);
+  }
+  PyObject_SetAttrString(sys_module, "stdout", old_stdout);
+  PyObject_SetAttrString(sys_module, "stderr", old_stderr);
+  if (result == nullptr) {
+    const std::string error = pythonErrorString();
+    Py_DECREF(old_stderr);
+    Py_DECREF(old_stdout);
+    Py_DECREF(capture);
+    Py_DECREF(string_io_class);
+    Py_DECREF(io_module);
+    Py_DECREF(sys_module);
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+  if (expression_mode && result != Py_None) {
+    PyObject* repr = PyObject_Repr(result);
+    if (repr == nullptr) {
+      const std::string error = pythonErrorString();
+      Py_DECREF(result);
+      Py_DECREF(old_stderr);
+      Py_DECREF(old_stdout);
+      Py_DECREF(capture);
+      Py_DECREF(string_io_class);
+      Py_DECREF(io_module);
+      Py_DECREF(sys_module);
+      Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+      return TCL_ERROR;
+    }
+    const char* repr_chars = PyUnicode_AsUTF8(repr);
+    if (repr_chars != nullptr) {
+      PyObject* write_result = PyObject_CallMethod(capture, "write", "s", repr_chars);
+      Py_XDECREF(write_result);
+      write_result = PyObject_CallMethod(capture, "write", "s", "\n");
+      Py_XDECREF(write_result);
+    }
+    Py_DECREF(repr);
+  }
+  Py_DECREF(result);
+  PyObject* output = PyObject_CallMethod(capture, "getvalue", nullptr);
+  if (output == nullptr) {
+    const std::string error = pythonErrorString();
+    Py_DECREF(old_stderr);
+    Py_DECREF(old_stdout);
+    Py_DECREF(capture);
+    Py_DECREF(string_io_class);
+    Py_DECREF(io_module);
+    Py_DECREF(sys_module);
+    Tcl_SetResult(interp, const_cast<char*>(error.c_str()), TCL_VOLATILE);
+    return TCL_ERROR;
+  }
+  const char* output_chars = PyUnicode_AsUTF8(output);
+  Tcl_SetResult(interp,
+                const_cast<char*>(output_chars ? output_chars : ""),
+                TCL_VOLATILE);
+  Py_DECREF(output);
+  Py_DECREF(old_stderr);
+  Py_DECREF(old_stdout);
+  Py_DECREF(capture);
+  Py_DECREF(string_io_class);
+  Py_DECREF(io_module);
+  Py_DECREF(sys_module);
+  return TCL_OK;
+}
+
 #define X(name)                                \
   namespace name {                             \
   extern const char* name##_py_python_inits[]; \
   }
 FOREACH_TOOL(X)
 #undef X
+namespace ord {
+extern const char* openroad_py_package_names[];
+extern const char* openroad_py_package_sources[];
+}
+
+static void loadOpenRoadPythonFacade(PyObject* openroad_module)
+{
+  PyObject* path = PyList_New(0);
+  if (path == nullptr || PyObject_SetAttrString(openroad_module, "__path__", path) != 0) {
+    Py_XDECREF(path);
+    PyErr_Print();
+    fprintf(stderr, "Error: could not mark openroad as a Python package\n");
+    exit(1);
+  }
+  Py_DECREF(path);
+
+  PyObject* package = PyUnicode_FromString("openroad");
+  if (package == nullptr
+      || PyObject_SetAttrString(openroad_module, "__package__", package) != 0) {
+    Py_XDECREF(package);
+    PyErr_Print();
+    fprintf(stderr, "Error: could not set openroad package name\n");
+    exit(1);
+  }
+  Py_DECREF(package);
+
+  for (int i = 0; ord::openroad_py_package_names[i] != nullptr; i++) {
+    const char* module_name = ord::openroad_py_package_names[i];
+    const std::string full_name = "openroad." + std::string(module_name);
+    const std::string filename = full_name + ".py";
+    std::string source
+        = utl::base64_decode(ord::openroad_py_package_sources[i]);
+    PyObject* code
+        = Py_CompileString(source.c_str(), filename.c_str(), Py_file_input);
+    if (code == nullptr) {
+      PyErr_Print();
+      fprintf(stderr, "Error: could not compile %s\n", filename.c_str());
+      exit(1);
+    }
+    PyObject* module = PyImport_ExecCodeModule(full_name.c_str(), code);
+    Py_DECREF(code);
+    if (module == nullptr) {
+      PyErr_Print();
+      fprintf(stderr, "Error: could not add module %s\n", full_name.c_str());
+      exit(1);
+    }
+    if (PyObject_SetAttrString(openroad_module, module_name, module) != 0) {
+      Py_DECREF(module);
+      PyErr_Print();
+      fprintf(stderr, "Error: could not attach module %s\n", full_name.c_str());
+      exit(1);
+    }
+    Py_DECREF(module);
+  }
+
+  PyObject* commands = PyImport_ImportModule("openroad.commands");
+  if (commands == nullptr) {
+    PyErr_Print();
+    fprintf(stderr, "Error: could not import openroad.commands\n");
+    exit(1);
+  }
+  PyObject* exported_names = PyObject_GetAttrString(commands, "__all__");
+  if (exported_names == nullptr) {
+    Py_DECREF(commands);
+    PyErr_Print();
+    fprintf(stderr, "Error: openroad.commands has no __all__\n");
+    exit(1);
+  }
+  PyObject* iterator = PyObject_GetIter(exported_names);
+  if (iterator == nullptr) {
+    Py_DECREF(exported_names);
+    Py_DECREF(commands);
+    PyErr_Print();
+    fprintf(stderr, "Error: openroad.commands.__all__ is not iterable\n");
+    exit(1);
+  }
+  PyObject* name = nullptr;
+  while ((name = PyIter_Next(iterator)) != nullptr) {
+    const char* chars = PyUnicode_AsUTF8(name);
+    if (chars == nullptr) {
+      Py_DECREF(name);
+      Py_DECREF(iterator);
+      Py_DECREF(exported_names);
+      Py_DECREF(commands);
+      PyErr_Print();
+      fprintf(stderr, "Error: invalid Python command name\n");
+      exit(1);
+    }
+    PyObject* value = PyObject_GetAttrString(commands, chars);
+    if (value == nullptr) {
+      Py_DECREF(name);
+      Py_DECREF(iterator);
+      Py_DECREF(exported_names);
+      Py_DECREF(commands);
+      PyErr_Print();
+      fprintf(stderr, "Error: missing openroad.commands.%s\n", chars);
+      exit(1);
+    }
+    if (PyObject_SetAttrString(openroad_module, chars, value) != 0) {
+      Py_DECREF(value);
+      Py_DECREF(name);
+      Py_DECREF(iterator);
+      Py_DECREF(exported_names);
+      Py_DECREF(commands);
+      PyErr_Print();
+      fprintf(stderr, "Error: could not export openroad.%s\n", chars);
+      exit(1);
+    }
+    Py_DECREF(value);
+    Py_DECREF(name);
+  }
+  if (PyErr_Occurred()) {
+    Py_DECREF(iterator);
+    Py_DECREF(exported_names);
+    Py_DECREF(commands);
+    PyErr_Print();
+    fprintf(stderr, "Error: failed while exporting openroad commands\n");
+    exit(1);
+  }
+  Py_DECREF(iterator);
+  Py_DECREF(exported_names);
+  Py_DECREF(commands);
+}
 
 #if PY_VERSION_HEX >= 0x03080000
 static void initPython(int argc, char* argv[], const bool exit_after_cmd_file)
@@ -168,11 +534,14 @@ static void initPython()
       exit(1);
     }
 
-    if (PyImport_ExecCodeModule("openroad", code) == nullptr) {
+    PyObject* openroad_module = PyImport_ExecCodeModule("openroad", code);
+    if (openroad_module == nullptr) {
       PyErr_Print();
       fprintf(stderr, "Error: could not add module openroad\n");
       exit(1);
     }
+    loadOpenRoadPythonFacade(openroad_module);
+    Py_DECREF(openroad_module);
   }
 }
 #endif
@@ -512,6 +881,11 @@ int ord::tclAppInit(Tcl_Interp* interp)
   // cases with more than one interpreter (ie more than one Design).
   // This should replace the use of the singleton OpenRoad::openRoad().
   Tcl_SetAssocData(interp, "design", nullptr, the_tech_and_design.design.get());
+
+#ifdef ENABLE_PYTHON3
+  Tcl_CreateCommand(interp, "python", pythonTclCmd, nullptr, nullptr);
+  Tcl_CreateCommand(interp, "py", pythonTclCmd, nullptr, nullptr);
+#endif
 
   return ord::tclInit(interp);
 }

@@ -43,6 +43,15 @@ class TclCmdInputWidget : public CmdInputWidget
   TclCmdInputWidget(QWidget* parent = nullptr);
   ~TclCmdInputWidget() override;
 
+  enum class InputMode
+  {
+    Tcl,
+    Python
+  };
+
+  void setInputMode(InputMode mode);
+  InputMode inputMode() const { return input_mode_; }
+
   void setTclInterp(Tcl_Interp* interp,
                     bool do_init_openroad,
                     const std::function<void()>& post_or_init);
@@ -92,6 +101,7 @@ class TclCmdInputWidget : public CmdInputWidget
   void setCompleterVariables();
 
   Tcl_Interp* interp_;
+  InputMode input_mode_;
 
   std::unique_ptr<QMenu> context_menu_;
   std::unique_ptr<QAction> enable_highlighting_;

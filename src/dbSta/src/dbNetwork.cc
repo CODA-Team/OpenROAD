@@ -1813,7 +1813,8 @@ std::string dbNetwork::pathName(const Net* net) const
                      db_mod->getName(),
                      block_->getHierarchyDelimiter());
     }
-    full_path_buf.append(modnet_name);
+    full_path_buf.append(modnet_name.data(),
+                         modnet_name.data() + modnet_name.size());
     return fmt::to_string(full_path_buf);
   }
   return "";

@@ -399,6 +399,67 @@ if (Python3_FOUND AND BUILD_PYTHON)
   message(STATUS "Python3 enabled")
   target_compile_definitions(openroad PRIVATE ENABLE_PYTHON3)
 
+  set(OPENROAD_PYTHON_PACKAGE_DIR ${OPENROAD_HOME}/python/openroad)
+  set(OPENROAD_PYTHON_PACKAGE_MODULES
+    _facade
+    commands
+    ant
+    cgt
+    core
+    cts
+    dbsta
+    dft
+    dpl
+    drt
+    dst
+    est
+    exa
+    fin
+    gpl
+    grt
+    gui
+    ifp
+    mpl
+    odb_cmds
+    pad
+    par
+    pdn
+    ppl
+    psm
+    ram
+    rcx
+    rmp
+    rsz
+    sta
+    stt
+    tap
+    upf
+    utl_cmds
+    web
+  )
+  set(OPENROAD_PYTHON_PACKAGE_ARGS)
+  set(OPENROAD_PYTHON_PACKAGE_DEPS)
+  foreach(module ${OPENROAD_PYTHON_PACKAGE_MODULES})
+    list(APPEND OPENROAD_PYTHON_PACKAGE_ARGS
+      --module ${module} ${OPENROAD_PYTHON_PACKAGE_DIR}/${module}.py)
+    list(APPEND OPENROAD_PYTHON_PACKAGE_DEPS
+      ${OPENROAD_PYTHON_PACKAGE_DIR}/${module}.py)
+  endforeach()
+
+  set(OPENROAD_PYTHON_PACKAGE_INIT
+    ${CMAKE_CURRENT_BINARY_DIR}/OpenRoadPythonPackageInitVar.cc)
+  add_custom_command(OUTPUT ${OPENROAD_PYTHON_PACKAGE_INIT}
+    COMMAND ${OPENROAD_HOME}/etc/python_package_to_string.py
+      --output ${OPENROAD_PYTHON_PACKAGE_INIT}
+      --namespace ord
+      --varname openroad_py_package
+      ${OPENROAD_PYTHON_PACKAGE_ARGS}
+    DEPENDS
+      ${OPENROAD_HOME}/etc/python_package_to_string.py
+      ${OPENROAD_PYTHON_PACKAGE_DEPS}
+  )
+  target_sources(openroad PRIVATE ${OPENROAD_PYTHON_PACKAGE_INIT})
+
   swig_lib(NAME      ord_py
            NAMESPACE ord
            LANGUAGE  python
@@ -406,12 +467,37 @@ if (Python3_FOUND AND BUILD_PYTHON)
            SCRIPTS   ${CMAKE_CURRENT_BINARY_DIR}/ord_py.py
   )
 
+  target_include_directories(ord_py
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}
+      ${CMAKE_CURRENT_SOURCE_DIR}/drt/include
+      ${CMAKE_CURRENT_SOURCE_DIR}/sta
+      ${CMAKE_CURRENT_SOURCE_DIR}/sta/include/sta
+  )
+
   target_link_libraries(ord_py
     PRIVATE
+      dft
       dbSta
+      drt
       odb
       OpenSTA
       ifp
+      gui
+      web
+      est
+      grt
+      pdn
+      psm
+      ram
+      rcx
+      rsz
+      stt
+      tap
+      mpl
+      dst
+      pad
+      upf
   )
   target_link_libraries(openroad
     ord_py

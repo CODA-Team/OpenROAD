@@ -12,7 +12,7 @@
 template <>
 struct fmt::formatter<sta::Delay> : fmt::formatter<float>
 {
-  auto format(const sta::Delay& d, format_context& ctx) const
+  auto format(const sta::Delay& d, format_context& ctx)
   {
     return fmt::formatter<float>::format(sta::delayAsFloat(d), ctx);
   }

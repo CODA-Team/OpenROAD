@@ -1,14 +1,13 @@
 # 1 inst lower left of core
-from openroad import Design, Tech
+from openroad import Design, Tech, detailed_placement
 import helpers
-import dpl_aux
 
 tech = Tech()
 tech.readLef("Nangate45/Nangate45.lef")
 design = helpers.make_design(tech)
 design.readDef("simple01.def")
 
-dpl_aux.detailed_placement(design)
+detailed_placement(design)
 design.getOpendp().checkPlacement(False)
 
 def_file = helpers.make_result_file("simple01.def")

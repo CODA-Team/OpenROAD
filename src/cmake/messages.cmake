@@ -38,6 +38,11 @@ function(messages)
     message(FATAL_ERROR "TARGET argument must be provided to messages")
   endif()
 
+  if (ORFS_SKIP_MESSAGE_CHECK)
+    message(STATUS "Skipping message-id check for ${ARG_TARGET}")
+    return()
+  endif()
+
   if (DEFINED ARG_OUTPUT_DIR)
     set(OUTPUT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/${ARG_OUTPUT_DIR})
   else()

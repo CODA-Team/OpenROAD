@@ -27,9 +27,61 @@
 
 namespace gui {
 
+namespace {
+
+std::string trimLeading(const std::string& value)
+{
+  const size_t pos = value.find_first_not_of(" \t\r\n");
+  if (pos == std::string::npos) {
+    return "";
+  }
+  return value.substr(pos);
+}
+
+bool startsWith(const std::string& value, const char* prefix)
+{
+  const std::string prefix_string(prefix);
+  return value.rfind(prefix_string, 0) == 0;
+}
+
+std::string trimPythonPrefixRemainder(std::string remainder)
+{
+  if (!remainder.empty() && remainder[0] == '\r') {
+    remainder.erase(0, 1);
+  }
+  if (!remainder.empty() && remainder[0] == '\n') {
+    remainder.erase(0, 1);
+  } else if (!remainder.empty() && (remainder[0] == ' ' || remainder[0] == '\t')) {
+    remainder.erase(0, 1);
+  }
+  return remainder;
+}
+
+bool pythonCodeForEvaluation(const std::string& raw_command,
+                             const bool python_mode,
+                             std::string& python_code)
+{
+  const std::string command = trimLeading(raw_command);
+  if (startsWith(command, "py:")) {
+    python_code = trimPythonPrefixRemainder(command.substr(3));
+  } else if (startsWith(command, "python:")) {
+    python_code = trimPythonPrefixRemainder(command.substr(7));
+  } else if (startsWith(command, "%%python")) {
+    python_code = trimPythonPrefixRemainder(command.substr(8));
+  } else if (python_mode) {
+    python_code = raw_command;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 TclCmdInputWidget::TclCmdInputWidget(QWidget* parent)
     : CmdInputWidget("TCL", parent),
       interp_(nullptr),
+      input_mode_(InputMode::Tcl),
       context_menu_(nullptr),
       enable_highlighting_(nullptr),
       enable_completion_(nullptr),
@@ -70,6 +122,21 @@ TclCmdInputWidget::~TclCmdInputWidget()
   std::string exit_rename
       = fmt::format("rename {}exit exit", kCommandRenamePrefix);
   Tcl_Eval(interp_, exit_rename.c_str());
+}
+
+void TclCmdInputWidget::setInputMode(const InputMode mode)
+{
+  if (input_mode_ == mode) {
+    return;
+  }
+  input_mode_ = mode;
+  if (input_mode_ == InputMode::Python) {
+    setPlaceholderText("Python commands");
+  } else {
+    setPlaceholderText("Tcl commands");
+  }
+  updateHighlighting();
+  updateCompletion();
 }
 
 void TclCmdInputWidget::setTclInterp(Tcl_Interp* interp,
@@ -119,6 +186,14 @@ int TclCmdInputWidget::tclExitHandler(ClientData instance_data,
 
 void TclCmdInputWidget::keyPressEvent(QKeyEvent* e)
 {
+  if (input_mode_ == InputMode::Python) {
+    if (handleHistoryKeyPress(e) || handleEnterKeyPress(e)) {
+      return;
+    }
+    QPlainTextEdit::keyPressEvent(e);
+    return;
+  }
+
   const int key = e->key();
 
   // handle completer if it is visible
@@ -241,6 +316,10 @@ bool TclCmdInputWidget::isCommandComplete(const std::string& cmd) const
     return false;
   }
 
+  if (input_mode_ == InputMode::Python) {
+    return true;
+  }
+
   return Tcl_CommandComplete(cmd.c_str());
 }
 
@@ -290,7 +369,7 @@ void TclCmdInputWidget::contextMenuEvent(QContextMenuEvent* event)
 void TclCmdInputWidget::updateHighlighting()
 {
   if (highlighter_ != nullptr) {
-    if (enable_highlighting_->isChecked()) {
+    if (enable_highlighting_->isChecked() && input_mode_ == InputMode::Tcl) {
       highlighter_->setDocument(document());
     } else {
       highlighter_->setDocument(nullptr);
@@ -300,7 +379,11 @@ void TclCmdInputWidget::updateHighlighting()
 
 void TclCmdInputWidget::updateCompletion()
 {
-  if (enable_completion_->isChecked()) {
+  if (enable_completion_->isChecked() && input_mode_ == InputMode::Tcl) {
+    if (completer_ != nullptr) {
+      setCompleterCommands();
+      return;
+    }
     completer_ = std::make_unique<QCompleter>(this);
     completer_options_ = std::make_unique<QStringListModel>(completer_.get());
     completer_->setModel(completer_options_.get());
@@ -677,9 +760,23 @@ void TclCmdInputWidget::executeCommand(const QString& cmd,
   emit commandAboutToExecute();
   QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 
-  const std::string command = cmd.toStdString();
-
-  const int return_code = Tcl_Eval(interp_, command.c_str());
+  const std::string raw_command = cmd.toStdString();
+  std::string python_code;
+  int return_code = TCL_OK;
+  if (pythonCodeForEvaluation(
+          raw_command, input_mode_ == InputMode::Python, python_code)) {
+    Tcl_Obj* objv[2] = {
+        Tcl_NewStringObj("python", -1),
+        Tcl_NewStringObj(python_code.c_str(), python_code.size()),
+    };
+    Tcl_IncrRefCount(objv[0]);
+    Tcl_IncrRefCount(objv[1]);
+    return_code = Tcl_EvalObjv(interp_, 2, objv, TCL_EVAL_GLOBAL);
+    Tcl_DecrRefCount(objv[1]);
+    Tcl_DecrRefCount(objv[0]);
+  } else {
+    return_code = Tcl_Eval(interp_, raw_command.c_str());
+  }
   const bool is_ok = return_code == TCL_OK;
 
   if (!silent) {
@@ -688,8 +785,8 @@ void TclCmdInputWidget::executeCommand(const QString& cmd,
 
     if (is_ok) {
       // record the successful command to tcl history command
-      Tcl_RecordAndEval(interp_, command.c_str(), TCL_NO_EVAL);
-      addCommandToHistory(QString::fromStdString(command));
+      Tcl_RecordAndEval(interp_, raw_command.c_str(), TCL_NO_EVAL);
+      addCommandToHistory(QString::fromStdString(raw_command));
     }
   } else {
     if (!is_ok) {

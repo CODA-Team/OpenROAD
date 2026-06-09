@@ -2,6 +2,11 @@
 # Copyright (c) 2019-2025, The OpenROAD Authors
 
 find_package(yaml-cpp REQUIRED)
+if(TARGET yaml-cpp::yaml-cpp)
+  set(YAML_CPP_TARGET yaml-cpp::yaml-cpp)
+else()
+  set(YAML_CPP_TARGET yaml-cpp)
+endif()
 
 add_library(3dblox
   baseParser.cpp
@@ -21,7 +26,7 @@ target_link_libraries(3dblox
   PUBLIC
     db
     utl_lib
-    yaml-cpp
+    ${YAML_CPP_TARGET}
     OpenSTA
 )
 

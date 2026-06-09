@@ -86,6 +86,14 @@ if (Python3_FOUND AND BUILD_PYTHON)
   target_include_directories(grt_py
     PUBLIC
       include
+    PRIVATE
+      src
+  )
+
+  target_sources(grt_py
+    PRIVATE
+      src/GrouteRenderer.cpp
+      src/fastroute/src/FastRouteRenderer.cpp
   )
 
   target_link_libraries(grt_py

@@ -300,6 +300,21 @@ void Gui::saveImage(const std::string& filename,
 {
 }
 
+void Gui::saveClockTreeImage(const std::string& clock_name,
+                             const std::string& filename,
+                             const std::string& scene,
+                             int width_px,
+                             int height_px)
+{
+}
+
+void Gui::saveHistogramImage(const std::string& filename,
+                             const std::string& mode,
+                             int width_px,
+                             int height_px)
+{
+}
+
 void Gui::clearSelections()
 {
 }
@@ -334,6 +349,10 @@ void Gui::removeFocusNet(odb::dbNet* net)
 {
 }
 
+void Gui::clearFocusNets()
+{
+}
+
 void Gui::addRouteGuides(odb::dbNet* net)
 {
 }
@@ -356,6 +375,36 @@ void Gui::timingCone(Term term, bool fanin, bool fanout)
 
 void Gui::timingPathsThrough(const std::set<Term>& terms)
 {
+}
+
+std::string Gui::addToolbarButton(const std::string& name,
+                                  const std::string& text,
+                                  const std::string& script,
+                                  bool echo)
+{
+  return "";
+}
+
+std::string Gui::addMenuItem(const std::string& name,
+                             const std::string& path,
+                             const std::string& text,
+                             const std::string& script,
+                             const std::string& shortcut,
+                             bool echo)
+{
+  return "";
+}
+
+Painter::Color Painter::stringToColor(const std::string& color,
+                                      utl::Logger* logger)
+{
+  return kBlack;
+}
+
+Painter::Anchor Painter::stringToAnchor(const std::string& anchor,
+                                        utl::Logger* logger)
+{
+  return Anchor::kCenter;
 }
 
 // BufferTree stubs — the real implementation is in bufferTreeDescriptor.cpp
